@@ -1,0 +1,9 @@
+{
+  "name": "Kanada-Reise",
+  "short_name": "Kanada",
+  "lang": "de-CH",
+  "display": "standalone",
+  "background_color": "#edf2f4",
+  "theme_color": "#edf2f4",
+  "icons": [{ "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }]
+}

@@ -102,10 +102,10 @@ body:has(dialog[open]) { overflow: hidden; }
 .tabs button[aria-current] { color: var(--accent); } .tabs button:focus-visible { outline-offset: -4px; }
 .toast-box { position: fixed; inset: auto 12px calc(76px + env(safe-area-inset-bottom)); z-index: 20; display: flex; justify-content: center; pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; background: var(--ink); color: var(--bg); border-radius: 14px; padding: 6px 16px; min-height: 48px; box-shadow: 0 4px 18px #0005; } .toast button { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-.offline { background: var(--soft); text-align: center; font-size: 0.88rem; font-weight: 600; padding: calc(7px + env(safe-area-inset-top)) 12px 7px; } .offline.bad { background: #a92d23; color: #fff; }
+.offline { background: var(--soft); text-align: center; font-size: 0.88rem; font-weight: 600; padding: calc(7px + env(safe-area-inset-top)) 12px 7px; } .offline.bad { background: #a92d23; color: #fff; } .offline button { min-height: 44px; padding: 0 10px; background: none; border: 0; color: inherit; font: inherit; text-decoration: underline; }
 .offline + .page { padding-top: 14px; }
 .sync { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; color: var(--muted); } .sync .icon-btn { margin-left: auto; }
-.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; } .dot.offline, .dot.syncing { background: var(--warn); padding: 0; } .dot.error, .dot.badkey { background: var(--red); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); flex: none; } .dot.offline, .dot.syncing, .dot.login, .dot.nomember { background: var(--warn); padding: 0; } .dot.error, .dot.badkey { background: var(--red); }
 .gate { max-width: 420px; min-height: 100dvh; margin: 0 auto; padding: 32px 20px; display: flex; flex-direction: column; justify-content: center; gap: 16px; } .gate img { border-radius: 20px; }
 
 #root { display: flex; flex-direction: column; min-height: 100dvh; } #root > .page { width: 100%; }

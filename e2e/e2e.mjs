@@ -26,6 +26,10 @@ const KEY = 'testschluessel-nur-fuer-e2e-0123456789';
 const db = new Map(Object.entries(seed).map(([id, data]) => [id, { id, data, updated_at: 1 }]));
 let rejectId = '';
 const external = { nominatim: 0 };
+// Anmeldung: Attrappe von Supabase Auth. Tokens gelten nur, solange sie in «live» stehen.
+const auth = { need: false, members: new Set(['anna@example.test']), live: new Map(), refresh: new Map(), // wie Supabase: das zuletzt benutzte Erneuerungstoken bleibt wiederholbar
+  n: 0, mails: 0, refreshes: 0, down: false };
+const issue = (email) => { const i = ++auth.n; auth.live.set(`acc${i}`, email); auth.refresh.set(`ref${i}`, email); return { access_token: `acc${i}`, refresh_token: `ref${i}`, expires_in: 3600, user: { email } }; };
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4ffs2AAVTAqc+pWHRAAAAAElFTkSuQmCC', 'base64');
 const NOW = new Date('2027-01-19T20:00:00Z'); // 15:00 in Québec
@@ -37,10 +41,22 @@ async function mock(ctx) {
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-methods': '*' } });
     if (u.pathname.endsWith('/rpc/trip_sync')) {
       const { k, changes } = route.request().postDataJSON();
+      const bearer = (await route.request().headerValue('authorization'))?.slice(7);
+      if (bearer && !auth.live.has(bearer)) return json({ message: 'JWT expired' }, 401);
       if (k !== KEY) return json({ message: 'unknown trip' }, 400);
+      if (auth.need && !bearer) return json({ message: 'login required' }, 400);
+      if (auth.need && !auth.members.has(auth.live.get(bearer))) return json({ message: 'not a member' }, 400);
       if (changes.some((c) => rejectId && c.data.title === rejectId)) return json({ message: 'check constraint' }, 400);
       for (const c of changes) if (!db.has(c.id) || db.get(c.id).updated_at < c.updated_at) db.set(c.id, c);
       return json([...db.values()]);
+    }
+    if (u.pathname.startsWith('/auth/v1/')) {
+      const b = route.request().postDataJSON();
+      if (auth.down) return json({ msg: 'down' }, 503);
+      if (u.pathname.endsWith('/otp')) { if (!auth.members.has(b.email)) return json({ msg: 'not a member' }, 403); auth.mails++; return json({}); }
+      if (u.pathname.endsWith('/verify')) return b.token === '123456' && b.type === 'email' ? json(issue(b.email)) : json({ error_code: 'otp_expired', msg: 'Token has expired or is invalid' }, 403);
+      if (u.pathname.endsWith('/token')) { const m = auth.refresh.get(b.refresh_token); if (!m) return json({ error_code: 'refresh_token_not_found' }, 400); auth.refreshes++; return json(issue(m)); }
+      return route.fulfill({ status: 204, headers: cors });
     }
     if (u.hostname === 'api.open-meteo.com') {
       const time = Array.from({ length: 16 }, (_, i) => new Date(Date.UTC(2027, 0, 19 + i)).toISOString().slice(0, 10));
@@ -63,7 +79,7 @@ async function phone(opts = {}) {
   await page.clock.install({ time: NOW });
   page.setDefaultTimeout(6000);
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|status of 400|ERR_FAILED/.test(m.text())) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|status of (400|401|403|503)|ERR_FAILED/.test(m.text())) errors.push(m.text()); });
   return { ctx, page };
 }
 const tab = (p, n) => p.getByRole('navigation').getByRole('button', { name: n }).click();
@@ -171,6 +187,40 @@ try {
     rejectId = 'Kaputt'; await a.ctx.setOffline(true);
     for (const t of ['Kaputt', 'Gesund']) { await tab(A, 'Plan'); await A.getByRole('button', { name: 'Termin', exact: true }).click(); await A.getByLabel('Titel').fill(t); await A.getByRole('button', { name: 'Speichern' }).click(); }
     await a.ctx.setOffline(false); await A.clock.runFor(2000); await A.waitForTimeout(400); assert.ok([...db.values()].some((x) => x.data.title === 'Gesund')); assert.ok(![...db.values()].some((x) => x.data.title === 'Kaputt'));
+  });
+  const wait = async (p, ms = 31000) => { await p.clock.runFor(ms); await p.waitForTimeout(250); };
+  const login = async (p) => { await p.getByLabel('Mailadresse').fill(' Anna@Example.test '); await p.getByRole('button', { name: 'Code senden' }).click(); await p.getByLabel('Code aus der Mail').fill('123 456'); await p.getByRole('button', { name: 'Anmelden', exact: true }).click(); };
+  rejectId = '';
+  await step('Vor dem Umschalten: freiwillig anmelden und abmelden', async () => {
+    assert.equal(auth.mails, 0, 'Ohne Schalter fragt die App nie nach der Anmeldung');
+    await more(B, /Darstellung/); await B.getByRole('button', { name: 'Mit Mail-Code anmelden' }).click(); await B.getByRole('button', { name: 'Später anmelden' }).click();
+    await B.getByRole('button', { name: 'Mit Mail-Code anmelden' }).click(); await login(B); await sees(B, 'Angemeldet als anna@example.test'); await shot(B, '22-angemeldet-dunkel-320');
+    await B.getByRole('button', { name: 'Abmelden' }).click(); await B.getByRole('button', { name: 'Mit Mail-Code anmelden' }).waitFor();
+  });
+  await step('Umschalten: Plan bleibt lesbar, Änderung geht nach Anmeldung hoch', async () => {
+    auth.need = true; await wait(A); await sees(A, 'Bitte anmelden, damit'); await shot(A, '23-hinweis');
+    await tab(A, 'Plan'); await A.getByRole('button', { name: 'Termin', exact: true }).click(); await A.getByLabel('Titel').fill('Vor Anmeldung'); await A.getByRole('button', { name: 'Speichern' }).click(); await wait(A, 1000);
+    assert.ok(![...db.values()].some((x) => x.data.title === 'Vor Anmeldung'));
+    await A.getByRole('alert').getByRole('button', { name: 'Anmelden' }).click(); await shot(A, '24-mailadresse'); await login(A); await sees(A, 'Vor Anmeldung'); await A.waitForTimeout(300);
+    assert.equal(await A.getByRole('alert').count(), 0); assert.ok([...db.values()].some((x) => x.data.title === 'Vor Anmeldung'));
+  });
+  await step('Neues Handy: Fremde, falscher Code, Wechsel in die Mail-App', async () => {
+    const { ctx, page: C } = await phone(); await C.goto(`${base}/#k=${KEY}`); await C.getByLabel('Mailadresse').waitFor(); assert.ok(!(await C.content()).includes('Testspiel'));
+    await C.getByLabel('Mailadresse').fill('fremd@example.test'); await C.getByRole('button', { name: 'Code senden' }).click(); await sees(C, 'nicht freigegeben');
+    await C.getByLabel('Mailadresse').fill('anna@example.test'); await C.getByRole('button', { name: 'Code senden' }).click(); await C.getByLabel('Code aus der Mail').fill('999999'); await C.getByRole('button', { name: 'Anmelden', exact: true }).click(); await sees(C, 'falsch oder abgelaufen'); await shot(C, '25-code');
+    await wait(C, 61000); assert.equal(await C.getByLabel('Code aus der Mail').inputValue(), '999999', 'Eingabe überlebt die Synchronisation');
+    await C.reload(); await C.getByLabel('Code aus der Mail').fill('123456'); await C.getByRole('button', { name: 'Anmelden', exact: true }).click(); await sees(C, 'Wer bist du?'); await ctx.close();
+  });
+  await step('Sitzung: erneuern, Serverausfall, Widerruf', async () => {
+    let n = auth.refreshes; await A.clock.fastForward(3700e3); await wait(A); assert.ok(auth.refreshes > n, 'abgelaufenes Token erneuert'); assert.equal(await A.getByRole('alert').count(), 0);
+    n = auth.refreshes; auth.live.clear(); await wait(A); assert.equal(auth.refreshes, n + 1, 'nach 401 genau einmal erneuert'); assert.equal(await A.getByRole('alert').count(), 0);
+    auth.down = true; auth.live.clear(); await wait(A); assert.ok(await A.evaluate(() => localStorage.getItem('kt.auth')), 'Ausfall meldet nicht ab'); auth.down = false; await wait(A); assert.equal(await A.getByRole('alert').count(), 0);
+    await a.ctx.setOffline(true); await A.clock.fastForward(86400e3); await A.reload(); await tab(A, 'Plan'); await sees(A, 'Vor Anmeldung'); await a.ctx.setOffline(false); await wait(A); assert.equal(await A.getByRole('alert').count(), 0, 'nach einem Tag offline weiter angemeldet');
+    auth.live.clear(); auth.refresh.clear(); await wait(A); await sees(A, 'Bitte anmelden, damit'); await sees(A, 'Vor Anmeldung');
+  });
+  await step('Zugriff entziehen und zurückschalten', async () => {
+    await A.getByRole('alert').getByRole('button', { name: 'Anmelden' }).click(); await login(A); await wait(A, 1000); assert.equal(await A.getByRole('alert').count(), 0);
+    auth.members.clear(); await wait(A); await sees(A, 'Mailadresse ist nicht freigegeben'); auth.need = false; await wait(A); assert.equal(await A.getByRole('alert').count(), 0);
   });
   assert.deepEqual(errors, [], 'Fehler in der Konsole');
   console.log('\nAlle E2E-Schritte bestanden.');

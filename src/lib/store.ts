@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_TZ, SUPABASE_KEY, SUPABASE_URL } from '../config';
+import { accessToken, signOut } from './auth';
 import { edit, mergeLocal, mergeRemote, pending } from './merge';
 import type { Cfg, Data, Docs, OfType, Remote, WithId } from './types';
 
-type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'badkey';
-export type State = { key: string; me: string; docs: Docs; sync: SyncStatus; last: number; error: string; storageFull: boolean };
+type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'badkey' | 'login' | 'nomember';
+export type State = { key: string; me: string; docs: Docs; sync: SyncStatus; last: number; error: string; storageFull: boolean; login: boolean };
 
 const KEY = 'kt.key';
 const KEY_RE = /^[A-Za-z0-9_-]{20,200}$/;
@@ -15,7 +16,7 @@ const read = <T,>(k: string, fallback: T): T => {
   try { return JSON.parse(localStorage.getItem(k) ?? '') as T; } catch { return fallback; }
 };
 
-let state: State = { key: '', me: '', docs: {}, sync: 'idle', last: 0, error: '', storageFull: false };
+let state: State = { key: '', me: '', docs: {}, sync: 'idle', last: 0, error: '', storageFull: false, login: false };
 const listeners = new Set<() => void>();
 const set = (p: Partial<State>) => { state = { ...state, ...p }; listeners.forEach((l) => l()); };
 export const getState = () => state;
@@ -37,11 +38,17 @@ export function openTrip(key: string) {
 }
 
 export function leaveTrip() {
+  void signOut();
   for (const k of ['docs', 'me', 'last']) localStorage.removeItem(`kt.${k}.${ns()}`);
   localStorage.removeItem(KEY);
   history.replaceState(null, '', location.pathname);
-  set({ key: '', me: '', docs: {}, last: 0, sync: 'idle' });
+  set({ key: '', me: '', docs: {}, last: 0, sync: 'idle', login: false });
 }
+
+export const openLogin = () => set({ login: true });
+export const closeLogin = () => set({ login: false });
+export function signedIn() { set({ login: false, sync: 'idle' }); void sync(); }
+export async function logout() { await signOut(); set({}); void sync(); }
 
 export const shareLink = () => `${location.origin}${location.pathname}#k=${state.key}`;
 
@@ -79,20 +86,32 @@ export function remove(id: string): () => void {
 }
 
 class RpcError extends Error {}
-async function rpc(changes: Remote[]): Promise<Remote[]> {
+async function rpc(changes: Remote[], rejected?: string): Promise<Remote[]> {
+  const token = await accessToken(rejected);
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/trip_sync`, {
     method: 'POST',
-    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
+    headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ k: state.key, changes }),
     signal: AbortSignal.timeout(20000),
   });
+  // Token abgelaufen oder widerrufen: einmal erneuern.
+  if (res.status === 401 && token && !rejected) return rpc(changes, token);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string };
     // 5xx und 429 sind vorübergehend, 4xx liegt an den Daten oder am Schlüssel.
     if (res.status >= 500 || res.status === 429) throw new Error(`Server nicht bereit (${res.status})`);
-    throw new RpcError(body.message ?? `Fehler ${res.status}`);
+    throw new RpcError(res.status === 401 && token ? 'login required' : body.message ?? `Fehler ${res.status}`);
   }
   return (await res.json()) as Remote[];
+}
+
+/**
+ * Vorübergehender Zustand. Er verdrängt den Anmeldeschirm nicht: Wer den Code in der Mail-App holt
+ * oder kurz kein Netz hat, soll die Eingabe nicht verlieren.
+ */
+function passing(sync: 'syncing' | 'offline' | 'error', error = '') {
+  const gate = !state.last && (state.sync === 'login' || state.sync === 'nomember');
+  if (!gate) set({ sync, error });
 }
 
 let running = false;
@@ -100,10 +119,10 @@ let again = false;
 export async function sync(): Promise<void> {
   if (!state.key) return;
   if (running) { again = true; return; }
-  if (!navigator.onLine) { set({ sync: 'offline' }); return; }
+  if (!navigator.onLine) { passing('offline'); return; }
   running = true;
   const key = state.key;
-  set({ sync: 'syncing' });
+  passing('syncing');
   try {
     const changes = pending(state.docs);
     let failed = '';
@@ -113,6 +132,8 @@ export async function sync(): Promise<void> {
     } catch (e) {
       if (!(e instanceof RpcError)) throw e;
       if (e.message.includes('unknown trip')) { if (state.key === key) set({ sync: 'badkey' }); return; }
+      if (e.message.includes('login required')) { if (state.key === key) set({ sync: 'login' }); return; }
+      if (e.message.includes('not a member')) { if (state.key === key) set({ sync: 'nomember' }); return; }
       // Ein einzelner fehlerhafter Eintrag darf die anderen nicht blockieren.
       for (const c of changes) {
         try { await rpc([c]); } catch (e2) { if (!(e2 instanceof RpcError)) throw e2; failed = e2.message; }
@@ -125,7 +146,7 @@ export async function sync(): Promise<void> {
     try { localStorage.setItem(`kt.last.${ns()}`, String(last)); } catch { /* nur Anzeige */ }
     set({ sync: failed ? 'error' : 'idle', last, error: failed });
   } catch (e) {
-    if (state.key === key) set({ sync: navigator.onLine ? 'error' : 'offline', error: e instanceof Error ? e.message : String(e) });
+    if (state.key === key) passing(navigator.onLine ? 'error' : 'offline', e instanceof Error ? e.message : String(e));
   } finally {
     running = false;
     if (again) { again = false; void sync(); }
@@ -137,7 +158,7 @@ export function start() {
   if (key) openTrip(key);
   addEventListener('hashchange', () => { const k = extractKey(location.hash); if (k && k !== state.key) openTrip(k); });
   addEventListener('online', () => void sync());
-  addEventListener('offline', () => set({ sync: 'offline' }));
+  addEventListener('offline', () => passing('offline'));
   addEventListener('storage', (e) => { if (state.key && e.key === `kt.docs.${ns()}`) set({ docs: mergeLocal(state.docs, read<Docs>(e.key, {})) }); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
   setInterval(() => { if (!document.hidden) void sync(); }, 30000);

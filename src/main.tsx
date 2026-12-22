@@ -4,9 +4,10 @@ import { CalendarRange, Ellipsis, Lightbulb, Map as MapIcon, Sun } from 'lucide-
 import { registerSW } from 'virtual:pwa-register';
 import './styles.css';
 import { BookingForm, EventDetail, EventForm, IdeaForm, MoveSheet } from './forms';
-import { start, useStore } from './lib/store';
+import { openLogin, start, useStore } from './lib/store';
 import { AppCtx, type SheetState, type Toast } from './ui';
 import { applyTheme, Bookings, Emergency, Expenses, More, Packing, SettingsPage, Share, WeatherPage, Welcome, WhoAreYou } from './views/More';
+import Login from './views/Login';
 import Ideas from './views/Ideas';
 import Plan from './views/Plan';
 import Today from './views/Today';
@@ -30,7 +31,7 @@ class Boundary extends Component<{ children: ReactNode }, { err?: Error }> {
 }
 
 function App() {
-  const { key, docs, me, sync, last } = useStore();
+  const { key, docs, me, sync, last, login } = useStore();
   const [view, setView] = useState<string>(() => (history.state as { view?: string } | null)?.view ?? 'heute');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [toast, setToast] = useState<Toast>();
@@ -63,6 +64,8 @@ function App() {
   }), [showToast]);
 
   const loaded = last > 0 || Object.keys(docs).length > 0;
+  const locked = sync === 'login' || sync === 'nomember';
+  if (key && (login || (!loaded && locked))) return <Login canClose={loaded} />;
   if (!key || !loaded) return <Welcome />;
   const known = me && docs[me]?.data.type === 'member' && !docs[me].data.deleted;
   if (!known) return <WhoAreYou />;
@@ -71,6 +74,7 @@ function App() {
     <AppCtx value={ctx}>
       {sync === 'offline' && <div className="offline" role="status">Offline. Änderungen werden später synchronisiert.</div>}
       {sync === 'badkey' && <div className="offline bad" role="alert">Der Server kennt diesen Einladungslink nicht. Änderungen bleiben nur auf diesem Gerät.</div>}
+      {locked && <div className="offline bad" role="alert">{sync === 'login' ? 'Bitte anmelden, damit der Plan aktuell bleibt.' : 'Deine Mailadresse ist nicht freigegeben. Änderungen bleiben auf diesem Gerät.'} <button onClick={openLogin}>Anmelden</button></div>}
       <Suspense fallback={<main className="page"><p className="muted">Wird geladen …</p></main>}>{(VIEWS[view] ?? VIEWS.heute)()}</Suspense>
       <nav className="tabs" aria-label="Hauptnavigation">{TABS.map(([id, label, Icon]) => (
         <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => { if (view !== id) ctx.nav(id); else scrollTo({ top: 0, behavior: 'smooth' }); }}><Icon aria-hidden />{label}</button>

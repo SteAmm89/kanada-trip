@@ -5,7 +5,8 @@ import { lodgingOn, stageOn } from '../lib/agenda';
 import { hasPlace, safeUrl } from '../lib/maps';
 import { useRate, useWeather, wmo } from '../lib/remote';
 import { balances, money, parseAmount, settle, type Transfer } from '../lib/split';
-import { cfg, extractKey, leaveTrip, list, newId, openTrip, put, remove, setMe, shareLink, sync, useStore } from '../lib/store';
+import { session } from '../lib/auth';
+import { cfg, extractKey, leaveTrip, list, logout, newId, openLogin, openTrip, put, remove, setMe, shareLink, sync, useStore } from '../lib/store';
 import { fmtShort, fmtWeekday, localParts } from '../lib/time';
 import { pending } from '../lib/merge';
 import type { Expense, Stage, WithId } from '../lib/types';
@@ -22,7 +23,7 @@ export function SyncLine() {
   const at = last ? `Stand ${new Date(last).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })}` : '';
   return (
     <>
-      <p className="sync"><span className={`dot ${s}`} />{{ idle: `Synchronisiert · ${at}`, syncing: 'Synchronisiert …', offline: `Offline${at && ` · ${at}`}`, error: `Keine Verbindung zum Server${error && ` (${error})`}`, badkey: 'Einladungslink ungültig' }[s]}{open}
+      <p className="sync"><span className={`dot ${s}`} />{{ idle: `Synchronisiert · ${at}`, syncing: 'Synchronisiert …', offline: `Offline${at && ` · ${at}`}`, error: `Keine Verbindung zum Server${error && ` (${error})`}`, badkey: 'Einladungslink ungültig', login: 'Anmeldung nötig', nomember: 'Mailadresse nicht freigegeben' }[s]}{open}
         <button className="icon-btn" aria-label="Jetzt synchronisieren" onClick={() => void sync()}><RefreshCw size={18} /></button></p>
       {storageFull && <p className="error">Der Speicher dieses Handys ist voll. Änderungen sind nur bis zum Schliessen sicher.</p>}
     </>
@@ -274,7 +275,7 @@ export function Share() {
   };
   return (
     <Page title="Freunde einladen" back>
-      <p>Wer diesen Link öffnet, sieht und bearbeitet den ganzen Plan. Ein Konto braucht es nicht.</p>
+      <p>Wer diesen Link öffnet, sieht und bearbeitet den ganzen Plan. {session() ? 'Zusätzlich muss die Mailadresse freigegeben sein.' : 'Ein Konto braucht es nicht.'}</p>
       <button className="btn primary wide" onClick={() => void share()}><Share2 size={18} />Link teilen</button>
       <button className="btn soft wide" onClick={() => void doCopy()}>Link kopieren</button>
       <input readOnly value={link} aria-label="Einladungslink" onFocus={(e) => e.target.select()} />
@@ -352,6 +353,10 @@ export function SettingsPage() {
       <h2>Etappen</h2>
       <div className="list">{stages.map((s) => <button className="row" key={s.id} onClick={() => setEdit(s)}><span className="grow"><b>{s.name}</b><small>{fmtShort(s.from)} bis {fmtShort(s.to)}</small></span><ChevronRight size={18} className="muted" aria-hidden /></button>)}</div>
       <button className="btn soft wide" onClick={() => setEdit('new')}><Plus size={18} />Etappe hinzufügen</button>
+      <h2>Anmeldung</h2>
+      {session()
+        ? <><p>Angemeldet als {session()?.email}</p><button className="btn soft wide" onClick={() => void logout()}>Abmelden</button></>
+        : <button className="btn soft wide" onClick={openLogin}>Mit Mail-Code anmelden</button>}
       <h2>Dieses Gerät</h2>
       <button className="btn danger wide" onClick={() => { if (confirm(`Reise von diesem Gerät entfernen? Du brauchst danach wieder den Einladungslink.${wait ? ` Achtung: ${wait} noch nicht synchronisierte Änderungen gehen verloren.` : ''}`)) leaveTrip(); }}>Reise von diesem Gerät entfernen</button>
       {edit && <StageForm s={edit === 'new' ? undefined : edit} onClose={() => setEdit(undefined)} />}

@@ -26,6 +26,18 @@ const KEY = 'testschluessel-nur-fuer-e2e-0123456789';
 const db = new Map(Object.entries(seed).map(([id, data]) => [id, { id, data, updated_at: 1 }]));
 let rejectId = '';
 const external = { nominatim: 0 };
+// Gerätefreigabe: im Speicher nachgebaut, die echten Regeln prüft npm run test:db.
+const gate = { on: false, dev: new Map(), n: 0 };
+const deviceRpc = ({ d, a, n, t }) => {
+  let my = gate.dev.get(d);
+  if (a === 'enable') { gate.on = true; my = { id: `i${++gate.n}`, name: n, status: 'ok', code: 0 }; gate.dev.set(d, my); }
+  if (a === 'leave') { gate.dev.delete(d); return { on: gate.on, me: 'new' }; }
+  if (!gate.on) return { on: false, me: 'new' };
+  if (a === 'join' && !my) { my = { id: `i${++gate.n}`, name: n, status: 'pending', code: 400 + gate.n }; gate.dev.set(d, my); }
+  if (a === 'approve' || a === 'block') { assert.equal(my?.status, 'ok'); [...gate.dev.values()].find((x) => x.id === t).status = a === 'approve' ? 'ok' : 'blocked'; }
+  if (!my) return { on: true, me: 'new' };
+  return { on: true, me: my.status, ...(my.status === 'pending' ? { code: my.code } : my.status === 'ok' ? { list: [...gate.dev.values()].map((x) => ({ ...x, seen: NOW.getTime(), mine: x === my })) } : {}) };
+};
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
 const tile = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGO4ffs2AAVTAqc+pWHRAAAAAElFTkSuQmCC', 'base64');
 const NOW = new Date('2027-01-19T20:00:00Z'); // 15:00 in Québec
@@ -36,12 +48,14 @@ async function mock(ctx) {
     const json = (body, status = 200) => route.fulfill({ status, headers: cors, json: body });
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { ...cors, 'access-control-allow-methods': '*' } });
     if (u.pathname.endsWith('/rpc/trip_sync')) {
-      const { k, changes } = route.request().postDataJSON();
+      const { k, changes, d } = route.request().postDataJSON();
       if (k !== KEY) return json({ message: 'unknown trip' }, 400);
+      if (gate.on && gate.dev.get(d)?.status !== 'ok') return json({ message: 'device required' }, 400);
       if (changes.some((c) => rejectId && c.data.title === rejectId)) return json({ message: 'check constraint' }, 400);
       for (const c of changes) if (!db.has(c.id) || db.get(c.id).updated_at < c.updated_at) db.set(c.id, c);
       return json([...db.values()]);
     }
+    if (u.pathname.endsWith('/rpc/trip_device')) return json(deviceRpc(route.request().postDataJSON()));
     if (u.hostname === 'api.open-meteo.com') {
       const time = Array.from({ length: 16 }, (_, i) => new Date(Date.UTC(2027, 0, 19 + i)).toISOString().slice(0, 10));
       return json({ current: { temperature_2m: -8.4, apparent_temperature: -14.2, weather_code: 73, wind_speed_10m: 18 }, daily: {
@@ -171,6 +185,36 @@ try {
     rejectId = 'Kaputt'; await a.ctx.setOffline(true);
     for (const t of ['Kaputt', 'Gesund']) { await tab(A, 'Plan'); await A.getByRole('button', { name: 'Termin', exact: true }).click(); await A.getByLabel('Titel').fill(t); await A.getByRole('button', { name: 'Speichern' }).click(); }
     await a.ctx.setOffline(false); await A.clock.runFor(2000); await A.waitForTimeout(400); assert.ok([...db.values()].some((x) => x.data.title === 'Gesund')); assert.ok(![...db.values()].some((x) => x.data.title === 'Kaputt'));
+  });
+  const wait = async (p, ms = 31000) => { await p.clock.runFor(ms); await p.waitForTimeout(250); };
+  const has = (t) => [...db.values()].some((x) => x.data.title === t);
+  const add = async (p, t) => { await tab(p, 'Plan'); await p.getByRole('button', { name: 'Termin', exact: true }).click(); await p.getByLabel('Titel').fill(t); await p.getByRole('button', { name: 'Speichern' }).click(); await wait(p, 1000); };
+  rejectId = '';
+  await step('Freigabe einschalten: erstes Gerät ist sofort dabei', async () => {
+    assert.equal(gate.dev.size, 0, 'ausgeschaltet meldet sich niemand an'); A.on('dialog', (d) => d.accept());
+    await more(A, /Geräte/); await shot(A, '22-geraete-aus'); await A.getByRole('button', { name: 'Freigabe einschalten' }).click(); await sees(A, 'Dieses Gerät'); await add(A, 'Nach Einschalten'); assert.ok(has('Nach Einschalten'));
+  });
+  await step('Bestehendes Handy fragt von selbst an und wird zugelassen', async () => {
+    await wait(B); await sees(B, 'muss jemand zulassen'); await add(B, 'Beat wartet'); assert.ok(!has('Beat wartet')); await shot(B, '23-wartet-dunkel-320');
+    await wait(A, 6000); const q = A.getByRole('region', { name: 'Anfrage von Beat' }); const code = await q.locator('.code').innerText(); assert.ok((await B.getByRole('alert').innerText()).includes(code), 'gleiche Nummer'); await shot(A, '24-anfrage');
+    await q.getByRole('button', { name: 'Zulassen' }).click(); await sees(A, 'Beat ist dabei'); await wait(B, 6000); assert.equal(await B.getByRole('alert').count(), 0); assert.ok(has('Beat wartet'), 'wartende Änderung nachgereicht');
+  });
+  await step('Neues Handy: Name, Nummer, Zulassen, direkt drin', async () => {
+    const { ctx, page: C } = await phone(); await C.goto(`${base}/#k=${KEY}`); await C.getByLabel('Dein Name').fill('Carla'); await shot(C, '25-beitreten');
+    await wait(C, 61000); assert.equal(await C.getByLabel('Dein Name').inputValue(), 'Carla', 'Eingabe überlebt den Abgleich'); assert.ok(!(await C.content()).includes('Testspiel'));
+    await C.getByRole('button', { name: 'Beitritt anfragen' }).click(); await sees(C, 'Fast geschafft'); await shot(C, '26-nummer'); await C.reload(); await sees(C, 'Fast geschafft');
+    await wait(A, 6000); await A.getByRole('region', { name: 'Anfrage von Carla' }).getByRole('button', { name: 'Zulassen' }).click(); await wait(C, 6000); await sees(C, 'Nächster Termin');
+    await wait(C, 1500); assert.equal([...db.values()].filter((x) => x.data.type === 'member' && x.data.name === 'Carla').length, 1); await ctx.close();
+  });
+  await step('Fremde ablehnen, verlorenes Handy sperren und wieder zulassen', async () => {
+    const { ctx, page: X } = await phone(); await X.goto(`${base}/#k=${KEY}`); await X.getByLabel('Dein Name').fill('Fremd'); await X.getByRole('button', { name: 'Beitritt anfragen' }).click(); await sees(X, 'Fast geschafft');
+    await wait(A, 6000); await A.getByRole('region', { name: 'Anfrage von Fremd' }).getByRole('button', { name: 'Ablehnen' }).click(); await wait(X, 6000); await sees(X, 'Kein Zugriff'); await ctx.close();
+    await more(A, /Geräte/); await A.getByRole('button', { name: 'Beat sperren' }).click(); await sees(A, 'Gerät gesperrt'); await shot(A, '27-geraete'); await wait(B); await sees(B, 'ist gesperrt'); await sees(B, 'Offline erfasst');
+    await A.getByRole('button', { name: 'Beat zulassen' }).click(); await sees(A, 'Gerät zugelassen'); await wait(B, 6000); assert.equal(await B.getByRole('alert').count(), 0);
+  });
+  await step('Freigabe: offline lesbar, Notausgang', async () => {
+    await b.ctx.setOffline(true); await B.reload(); await tab(B, 'Plan'); await sees(B, 'Beat wartet'); await b.ctx.setOffline(false); await wait(B); assert.equal(await B.getByRole('alert').count(), 0);
+    gate.on = false; gate.dev.clear(); await wait(B); await wait(A); assert.equal(await A.getByRole('alert').count() + await B.getByRole('alert').count(), 0); await sees(A, 'Freigabe einschalten');
   });
   assert.deepEqual(errors, [], 'Fehler in der Konsole');
   console.log('\nAlle E2E-Schritte bestanden.');

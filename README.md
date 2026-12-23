@@ -18,7 +18,14 @@ Adresse der App: `https://steamm89.github.io/kanada-trip/`. Jede Änderung auf `
 2. Link öffnen, Namen eingeben.
 3. In der App: **Mehr → Freunde einladen → Link teilen**.
 
-Wer den Link hat, sieht und bearbeitet alles. Also nur direkt an Mitreisende senden.
+Ohne Gerätefreigabe sieht und bearbeitet jede Person mit dem Link alles. Also nur direkt an Mitreisende senden.
+
+### Gerätefreigabe (optional)
+
+**Mehr → Geräte → Freigabe einschalten.** Dieses Handy ist dann sofort dabei. Jedes andere zeigt eine Nummer, die jemand auf einem freigegebenen Handy vergleicht und mit «Zulassen» bestätigt, einmal pro Gerät. Verlorene Handys lassen sich dort sperren.
+
+- Auf dem iPhone hat die App auf dem Home-Bildschirm einen eigenen Speicher und zählt als eigenes Gerät: zuerst installieren, dann beitreten.
+- Einrichtung der Datenbank (einmalig): `supabase/geraetefreigabe.sql`. Notausgang, falls alle Geräte verloren sind: `supabase/geraetefreigabe-aus.sql`.
 
 ### 3. Als App installieren
 
@@ -34,6 +41,7 @@ Tipp: Erst mit «Ort suchen» erscheint ein Eintrag auf der Karte.
 - **GitHub Pages statt Vercel:** gratis, ohne weiteres Konto.
 - **Reisedaten nur in der Datenbank:** Code und Repository sind öffentlich und enthalten darum weder Reiseplan noch Schlüssel. Die Tests nutzen eine fiktive Reise.
 - **Schlüssel:** Der Teil nach `#` wird beim Laden der Seite nicht übertragen. Die App sendet ihn nur an `trip_sync`; in der Datenbank liegt nur der SHA-256. Er bleibt in der Adresszeile, damit das iPhone-Icon ihn übernimmt.
+- **Gerätefreigabe statt Passwort oder Mail-Code:** kein Mailversand, kein Konto. Jedes Gerät hat ein zufälliges Geheimnis, in der Datenbank liegt nur dessen SHA-256. Der Server prüft Link und Gerät bei jedem Zugriff. Alle freigegebenen Geräte dürfen zulassen und sperren, das eigene aber nicht, so bleibt immer eines übrig.
 - **Konflikte:** Pro Eintrag gewinnt die neuere Änderung. Stimmen und Packhäkchen sind eigene Einträge pro Person und überschreiben sich nicht. Löschen markiert nur, darum gibt es «Rückgängig».
 - **Aktualisierung:** Beim Öffnen, nach jeder Änderung und alle 30 Sekunden, solange die App sichtbar ist.
 - **Zeiten** sind immer Ortszeit der Reise, egal wie das Handy eingestellt ist. Am Reisetag zählt die neue Etappe.
@@ -59,6 +67,7 @@ Tipp: Erst mit «Ort suchen» erscheint ein Eintrag auf der Karte.
 npm install
 npm run dev
 npm test         # Logik
+npm run test:db  # Datenbankregeln auf einem lokalen Wegwerf-Postgres
 npm run build
 npm run e2e      # Handy-Abläufe mit Testdaten, Screenshots in e2e/screenshots (braucht Playwright)
 ```

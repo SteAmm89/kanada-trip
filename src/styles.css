@@ -120,3 +120,8 @@ body:has(dialog[open]) { overflow: hidden; }
 .spin { animation: spin 1s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }
 @media (max-width: 350px) { .routes .btn svg, .cols .btn svg { display: none; } }
+
+/* Gerätefreigabe */
+.join { max-width: 640px; margin: 12px auto 0; padding: 14px 16px; background: var(--card); border: 2px solid var(--accent); border-radius: 18px; width: calc(100% - 32px); }
+.code { font-size: 2.2rem; font-weight: 750; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; text-align: center; margin: 6px 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

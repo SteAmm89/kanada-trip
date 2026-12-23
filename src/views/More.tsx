@@ -1,4 +1,4 @@
-import { BedDouble, CalendarPlus, ChevronRight, CloudSnow, ExternalLink, Luggage, Phone, Plus, RefreshCw, Settings, Share2, Siren, Trash2, Users, WalletCards } from 'lucide-react';
+import { BedDouble, Smartphone, CalendarPlus, ChevronRight, CloudSnow, ExternalLink, Luggage, Phone, Plus, RefreshCw, Settings, Share2, Siren, Trash2, Users, WalletCards } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { KINDS, PACK_CATS } from '../data/catalog';
 import { lodgingOn, stageOn } from '../lib/agenda';
@@ -22,7 +22,7 @@ export function SyncLine() {
   const at = last ? `Stand ${new Date(last).toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' })}` : '';
   return (
     <>
-      <p className="sync"><span className={`dot ${s}`} />{{ idle: `Synchronisiert · ${at}`, syncing: 'Synchronisiert …', offline: `Offline${at && ` · ${at}`}`, error: `Keine Verbindung zum Server${error && ` (${error})`}`, badkey: 'Einladungslink ungültig' }[s]}{open}
+      <p className="sync"><span className={`dot ${s}`} />{{ idle: `Synchronisiert · ${at}`, syncing: 'Synchronisiert …', offline: `Offline${at && ` · ${at}`}`, error: `Keine Verbindung zum Server${error && ` (${error})`}`, badkey: 'Einladungslink ungültig', device: 'Freigabe ausstehend' }[s]}{open}
         <button className="icon-btn" aria-label="Jetzt synchronisieren" onClick={() => void sync()}><RefreshCw size={18} /></button></p>
       {storageFull && <p className="error">Der Speicher dieses Handys ist voll. Änderungen sind nur bis zum Schliessen sicher.</p>}
     </>
@@ -45,6 +45,7 @@ export function More() {
         {row(<Luggage />, 'Packliste', 'Für Schnee und Kälte', () => app.nav('mehr/packen'))}
       </div>
       <div className="list">
+        {row(<Smartphone />, 'Geräte', 'Wer Zugriff auf den Plan hat', () => app.nav('mehr/geraete'))}
         {row(<Share2 />, 'Freunde einladen', 'Link ohne Konto teilen', () => app.nav('mehr/teilen'))}
         {row(<CalendarPlus />, 'In den Kalender', 'Datei .ics exportieren', () => void ics())}
         {row(<Settings />, 'Reise & Darstellung', 'Etappen, Name, Dark Mode', () => app.nav('mehr/einstellungen'))}
@@ -266,6 +267,7 @@ export function Packing() {
 export function Share() {
   const app = useApp();
   const members = useMembers();
+  const { device } = useStore();
   const link = shareLink();
   const doCopy = async () => app.toast({ text: (await copy(link)) ? 'Einladungslink kopiert' : 'Bitte den Link von Hand kopieren' });
   const share = async () => {
@@ -274,7 +276,7 @@ export function Share() {
   };
   return (
     <Page title="Freunde einladen" back>
-      <p>Wer diesen Link öffnet, sieht und bearbeitet den ganzen Plan. Ein Konto braucht es nicht.</p>
+      <p>Wer diesen Link öffnet, sieht und bearbeitet den ganzen Plan. Ein Konto braucht es nicht.{device?.on && ' Neue Geräte musst du oder jemand aus der Gruppe danach einmal zulassen.'}</p>
       <button className="btn primary wide" onClick={() => void share()}><Share2 size={18} />Link teilen</button>
       <button className="btn soft wide" onClick={() => void doCopy()}>Link kopieren</button>
       <input readOnly value={link} aria-label="Einladungslink" onFocus={(e) => e.target.select()} />
@@ -329,7 +331,7 @@ export function applyTheme() {
 const TZS = ['America/Toronto', 'America/Halifax', 'America/Winnipeg', 'America/Edmonton', 'America/Vancouver', 'America/New_York', 'Europe/Zurich'];
 
 export function SettingsPage() {
-  const { docs, me } = useStore();
+  const { docs, me, device } = useStore();
   const { stages } = useTrip();
   const c = cfg(docs);
   const members = useMembers();
@@ -353,7 +355,7 @@ export function SettingsPage() {
       <div className="list">{stages.map((s) => <button className="row" key={s.id} onClick={() => setEdit(s)}><span className="grow"><b>{s.name}</b><small>{fmtShort(s.from)} bis {fmtShort(s.to)}</small></span><ChevronRight size={18} className="muted" aria-hidden /></button>)}</div>
       <button className="btn soft wide" onClick={() => setEdit('new')}><Plus size={18} />Etappe hinzufügen</button>
       <h2>Dieses Gerät</h2>
-      <button className="btn danger wide" onClick={() => { if (confirm(`Reise von diesem Gerät entfernen? Du brauchst danach wieder den Einladungslink.${wait ? ` Achtung: ${wait} noch nicht synchronisierte Änderungen gehen verloren.` : ''}`)) leaveTrip(); }}>Reise von diesem Gerät entfernen</button>
+      <button className="btn danger wide" onClick={() => { if (confirm(`Reise von diesem Gerät entfernen? Du brauchst danach wieder den Einladungslink${device?.on ? ' und eine Freigabe' : ''}.${device?.list?.filter((x) => x.status === 'ok').length === 1 ? ' Achtung: Das ist das einzige freigegebene Gerät. Danach kommt niemand mehr hinein.' : ''}${wait ? ` Achtung: ${wait} noch nicht synchronisierte Änderungen gehen verloren.` : ''}`)) leaveTrip(); }}>Reise von diesem Gerät entfernen</button>
       {edit && <StageForm s={edit === 'new' ? undefined : edit} onClose={() => setEdit(undefined)} />}
     </Page>
   );

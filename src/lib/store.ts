@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_TZ, SUPABASE_KEY, SUPABASE_URL } from '../config';
+import { call, forget, secret, type DeviceState } from './device';
 import { edit, mergeLocal, mergeRemote, pending } from './merge';
 import type { Cfg, Data, Docs, OfType, Remote, WithId } from './types';
 
-type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'badkey';
-export type State = { key: string; me: string; docs: Docs; sync: SyncStatus; last: number; error: string; storageFull: boolean };
+type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error' | 'badkey' | 'device';
+export type State = { key: string; me: string; docs: Docs; sync: SyncStatus; last: number; error: string; storageFull: boolean; device?: DeviceState };
 
 const KEY = 'kt.key';
 const KEY_RE = /^[A-Za-z0-9_-]{20,200}$/;
@@ -29,7 +30,7 @@ export function extractKey(text: string): string {
 
 export function openTrip(key: string) {
   localStorage.setItem(KEY, key);
-  state = { ...state, key };
+  state = { ...state, key, device: undefined };
   set({ docs: read<Docs>(`kt.docs.${ns()}`, {}), me: read(`kt.me.${ns()}`, ''), last: read(`kt.last.${ns()}`, 0), sync: 'idle', error: '' });
   // Schlüssel bleibt in der URL, damit das iPhone-Homescreen-Icon ihn übernimmt.
   if (extractKey(location.hash) !== key) history.replaceState(history.state, '', `#k=${key}`);
@@ -37,10 +38,13 @@ export function openTrip(key: string) {
 }
 
 export function leaveTrip() {
+  void call(state.key, { a: 'leave' }).catch(() => { /* offline: bleibt in der Liste und lässt sich dort sperren */ });
+  forget(state.key);
+  localStorage.removeItem(`kt.name.${ns()}`);
   for (const k of ['docs', 'me', 'last']) localStorage.removeItem(`kt.${k}.${ns()}`);
   localStorage.removeItem(KEY);
   history.replaceState(null, '', location.pathname);
-  set({ key: '', me: '', docs: {}, last: 0, sync: 'idle' });
+  set({ key: '', me: '', docs: {}, last: 0, sync: 'idle', device: undefined });
 }
 
 export const shareLink = () => `${location.origin}${location.pathname}#k=${state.key}`;
@@ -83,7 +87,7 @@ async function rpc(changes: Remote[]): Promise<Remote[]> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/trip_sync`, {
     method: 'POST',
     headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ k: state.key, changes }),
+    body: JSON.stringify({ k: state.key, changes, d: secret(state.key) }),
     signal: AbortSignal.timeout(20000),
   });
   if (!res.ok) {
@@ -95,15 +99,63 @@ async function rpc(changes: Remote[]): Promise<Remote[]> {
   return (await res.json()) as Remote[];
 }
 
+/** Vorübergehender Zustand. Er verdrängt den Beitrittsschirm nicht, sonst ginge dort eine Eingabe verloren. */
+function passing(sync: 'syncing' | 'offline' | 'error', error = '') {
+  if (state.sync === 'device' && (sync === 'syncing' || !state.last)) return;
+  set({ sync, error });
+}
+
+/* ---------- Gerätefreigabe ---------- */
+function applyDevice(key: string, device: DeviceState) {
+  if (state.key !== key) return;
+  if (JSON.stringify(device) !== JSON.stringify(state.device)) set({ device });
+  // Freigegeben oder Freigabe abgeschaltet: weiter mit den Daten.
+  if (state.sync === 'device' && (!device.on || device.me === 'ok')) { set({ sync: 'idle' }); void sync(); }
+}
+const myName = () => {
+  const m = state.docs[state.me]?.data;
+  return m?.type === 'member' ? m.name : read<string>(`kt.name.${ns()}`, '');
+};
+let asking = false;
+export async function refreshDevice(): Promise<void> {
+  const key = state.key;
+  if (!key || asking || !navigator.onLine) return;
+  asking = true;
+  try {
+    let d = await call(key);
+    // Wer schon einen Namen hat, fragt ohne weiteren Schritt an.
+    if (d.on && d.me === 'new' && state.key === key && myName()) d = await call(key, { a: 'join', n: myName() });
+    applyDevice(key, d);
+  } catch { /* nächster Versuch folgt */ } finally { asking = false; }
+}
+export async function join(name: string) {
+  const key = state.key;
+  const d = await call(key, { a: 'join', n: name });
+  localStorage.setItem(`kt.name.${ns()}`, JSON.stringify(name));
+  applyDevice(key, d);
+}
+export async function enableDevices(name: string) { const key = state.key; applyDevice(key, await call(key, { a: 'enable', n: name })); }
+export async function decide(id: string, a: 'approve' | 'block') { const key = state.key; applyDevice(key, await call(key, { a, t: id })); }
+/** Der Name aus der Beitrittsanfrage gilt auch in der Reise, damit niemand zweimal gefragt wird. */
+function adoptName() {
+  const name = read<string>(`kt.name.${ns()}`, '');
+  if (!name || state.me) return;
+  const same = list(state.docs, 'member').find((m) => m.name.toLowerCase() === name.toLowerCase());
+  if (same) { setMe(same.id); return; }
+  const id = newId('mb');
+  put(id, { type: 'member', name });
+  setMe(id);
+}
+
 let running = false;
 let again = false;
 export async function sync(): Promise<void> {
   if (!state.key) return;
   if (running) { again = true; return; }
-  if (!navigator.onLine) { set({ sync: 'offline' }); return; }
+  if (!navigator.onLine) { passing('offline'); return; }
   running = true;
   const key = state.key;
-  set({ sync: 'syncing' });
+  passing('syncing');
   try {
     const changes = pending(state.docs);
     let failed = '';
@@ -113,6 +165,7 @@ export async function sync(): Promise<void> {
     } catch (e) {
       if (!(e instanceof RpcError)) throw e;
       if (e.message.includes('unknown trip')) { if (state.key === key) set({ sync: 'badkey' }); return; }
+      if (e.message.includes('device required')) { if (state.key === key) { set({ sync: 'device' }); void refreshDevice(); } return; }
       // Ein einzelner fehlerhafter Eintrag darf die anderen nicht blockieren.
       for (const c of changes) {
         try { await rpc([c]); } catch (e2) { if (!(e2 instanceof RpcError)) throw e2; failed = e2.message; }
@@ -121,11 +174,13 @@ export async function sync(): Promise<void> {
     }
     if (state.key !== key) return;
     save(mergeRemote(state.docs, remote));
+    adoptName();
     const last = Date.now();
     try { localStorage.setItem(`kt.last.${ns()}`, String(last)); } catch { /* nur Anzeige */ }
     set({ sync: failed ? 'error' : 'idle', last, error: failed });
+    if (!state.device) void refreshDevice();
   } catch (e) {
-    if (state.key === key) set({ sync: navigator.onLine ? 'error' : 'offline', error: e instanceof Error ? e.message : String(e) });
+    if (state.key === key) passing(navigator.onLine ? 'error' : 'offline', e instanceof Error ? e.message : String(e));
   } finally {
     running = false;
     if (again) { again = false; void sync(); }
@@ -137,10 +192,12 @@ export function start() {
   if (key) openTrip(key);
   addEventListener('hashchange', () => { const k = extractKey(location.hash); if (k && k !== state.key) openTrip(k); });
   addEventListener('online', () => void sync());
-  addEventListener('offline', () => set({ sync: 'offline' }));
+  addEventListener('offline', () => passing('offline'));
   addEventListener('storage', (e) => { if (state.key && e.key === `kt.docs.${ns()}`) set({ docs: mergeLocal(state.docs, read<Docs>(e.key, {})) }); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
   setInterval(() => { if (!document.hidden) void sync(); }, 30000);
+  // Freigabe: wartende Geräte und offene Anfragen sollen rasch weiterkommen.
+  setInterval(() => { if (!document.hidden && (state.sync === 'device' || state.device?.on)) void refreshDevice(); }, 5000);
   void navigator.storage?.persist?.();
 }
 

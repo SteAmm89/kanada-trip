@@ -31,7 +31,7 @@ export function extractKey(text: string): string {
 export function openTrip(key: string) {
   localStorage.setItem(KEY, key);
   state = { ...state, key, device: undefined };
-  set({ docs: read<Docs>(`kt.docs.${ns()}`, {}), me: read(`kt.me.${ns()}`, ''), last: read(`kt.last.${ns()}`, 0), sync: 'idle', error: '' });
+  set({ docs: read<Docs>(`kt.docs.${ns()}`, {}), me: read(`kt.me.${ns()}`, ''), last: read(`kt.last.${ns()}`, 0), sync: localStorage.getItem(`kt.locked.${ns()}`) ? 'device' : 'idle', error: '' });
   // Schlüssel bleibt in der URL, damit das iPhone-Homescreen-Icon ihn übernimmt.
   if (extractKey(location.hash) !== key) history.replaceState(history.state, '', `#k=${key}`);
   void sync();
@@ -41,6 +41,7 @@ export function leaveTrip() {
   void call(state.key, { a: 'leave' }).catch(() => { /* offline: bleibt in der Liste und lässt sich dort sperren */ });
   forget(state.key);
   localStorage.removeItem(`kt.name.${ns()}`);
+  localStorage.removeItem(`kt.locked.${ns()}`);
   for (const k of ['docs', 'me', 'last']) localStorage.removeItem(`kt.${k}.${ns()}`);
   localStorage.removeItem(KEY);
   history.replaceState(null, '', location.pathname);
@@ -99,10 +100,14 @@ async function rpc(changes: Remote[]): Promise<Remote[]> {
   return (await res.json()) as Remote[];
 }
 
-/** Vorübergehender Zustand. Er verdrängt den Beitrittsschirm nicht, sonst ginge dort eine Eingabe verloren. */
+/** Ohne Freigabe zeigt die App nichts, auch nicht nach einem Neustart ohne Internet. */
+function lock() {
+  try { localStorage.setItem(`kt.locked.${ns()}`, '1'); } catch { /* Speicher voll: gilt bis zum Schliessen */ }
+  set({ sync: 'device' });
+}
+/** Vorübergehender Zustand. Er hebt die Sperre nicht auf, und im Beitrittsschirm geht keine Eingabe verloren. */
 function passing(sync: 'syncing' | 'offline' | 'error', error = '') {
-  if (state.sync === 'device' && (sync === 'syncing' || !state.last)) return;
-  set({ sync, error });
+  if (state.sync !== 'device') set({ sync, error });
 }
 
 /* ---------- Gerätefreigabe ---------- */
@@ -110,7 +115,7 @@ function applyDevice(key: string, device: DeviceState) {
   if (state.key !== key) return;
   if (JSON.stringify(device) !== JSON.stringify(state.device)) set({ device });
   // Freigegeben oder Freigabe abgeschaltet: weiter mit den Daten.
-  if (state.sync === 'device' && (!device.on || device.me === 'ok')) { set({ sync: 'idle' }); void sync(); }
+  if (state.sync === 'device' && (!device.on || device.me === 'ok')) { localStorage.removeItem(`kt.locked.${ns()}`); set({ sync: 'idle' }); void sync(); }
 }
 const myName = () => {
   const m = state.docs[state.me]?.data;
@@ -165,7 +170,7 @@ export async function sync(): Promise<void> {
     } catch (e) {
       if (!(e instanceof RpcError)) throw e;
       if (e.message.includes('unknown trip')) { if (state.key === key) set({ sync: 'badkey' }); return; }
-      if (e.message.includes('device required')) { if (state.key === key) { set({ sync: 'device' }); void refreshDevice(); } return; }
+      if (e.message.includes('device required')) { if (state.key === key) { lock(); void refreshDevice(); } return; }
       // Ein einzelner fehlerhafter Eintrag darf die anderen nicht blockieren.
       for (const c of changes) {
         try { await rpc([c]); } catch (e2) { if (!(e2 instanceof RpcError)) throw e2; failed = e2.message; }
@@ -173,6 +178,7 @@ export async function sync(): Promise<void> {
       remote = await rpc([]);
     }
     if (state.key !== key) return;
+    localStorage.removeItem(`kt.locked.${ns()}`);
     save(mergeRemote(state.docs, remote));
     adoptName();
     const last = Date.now();

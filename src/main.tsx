@@ -31,7 +31,7 @@ class Boundary extends Component<{ children: ReactNode }, { err?: Error }> {
 }
 
 function App() {
-  const { key, docs, me, sync, last, device } = useStore();
+  const { key, docs, me, sync, last } = useStore();
   const [view, setView] = useState<string>(() => (history.state as { view?: string } | null)?.view ?? 'heute');
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const [toast, setToast] = useState<Toast>();
@@ -64,7 +64,7 @@ function App() {
   }), [showToast]);
 
   const loaded = last > 0 || Object.keys(docs).length > 0;
-  if (key && !loaded && sync === 'device') return <JoinGate />;
+  if (key && sync === 'device') return <JoinGate />;
   if (!key || !loaded) return <Welcome />;
   const known = me && docs[me]?.data.type === 'member' && !docs[me].data.deleted;
   if (!known) return <WhoAreYou />;
@@ -73,8 +73,6 @@ function App() {
     <AppCtx value={ctx}>
       {sync === 'offline' && <div className="offline" role="status">Offline. Änderungen werden später synchronisiert.</div>}
       {sync === 'badkey' && <div className="offline bad" role="alert">Der Server kennt diesen Einladungslink nicht. Änderungen bleiben nur auf diesem Gerät.</div>}
-      {sync === 'device' && <div className="offline bad" role="alert">{device?.me === 'blocked' ? 'Dieses Gerät ist gesperrt. Änderungen bleiben nur hier.'
-        : device?.me === 'pending' ? <>Dieses Gerät muss jemand zulassen. Nummer <b>{device.code}</b></> : 'Dieses Gerät ist noch nicht freigegeben.'}</div>}
       <JoinRequests />
       <Suspense fallback={<main className="page"><p className="muted">Wird geladen …</p></main>}>{(VIEWS[view] ?? VIEWS.heute)()}</Suspense>
       <nav className="tabs" aria-label="Hauptnavigation">{TABS.map(([id, label, Icon]) => (

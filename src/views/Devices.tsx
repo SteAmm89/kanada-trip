@@ -36,12 +36,13 @@ export function JoinGate() {
     try { await join(name.trim()); } catch (e) { setErr(deviceMessage(e)); } finally { setBusy(false); }
   };
   const logo = <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="88" />;
-  if (device?.me === 'pending') return (
+  if (!device) return <main className="gate">{logo}<h1>Kanada-Reise</h1><p>Die Freigabe wird geprüft. Dafür braucht es Internet.</p></main>;
+  if (device.me === 'pending') return (
     <main className="gate">{logo}<h1>Fast geschafft</h1><p>Jemand aus der Gruppe muss dein Handy zulassen. Zeig oder sag diese Nummer:</p>
       <p className="code" role="status">{device.code}</p>
       <p className="muted">Die Anfrage erscheint in der App der anderen. Danach geht es hier von selbst weiter.</p></main>
   );
-  if (device?.me === 'blocked') return <main className="gate">{logo}<h1>Kein Zugriff</h1><p>Dieses Gerät wurde abgelehnt oder gesperrt. War das ein Versehen, kann es jemand aus der Gruppe unter «Mehr → Geräte» wieder zulassen.</p></main>;
+  if (device.me === 'blocked') return <main className="gate">{logo}<h1>Kein Zugriff</h1><p>Dieses Gerät wurde abgelehnt oder gesperrt. War das ein Versehen, kann es jemand aus der Gruppe unter «Mehr → Geräte» wieder zulassen.</p></main>;
   return (
     <main className="gate">{logo}<h1>Willkommen</h1><p>Sag kurz, wer du bist. Danach lässt dich jemand aus der Gruppe zu. Das braucht es nur einmal pro Gerät.</p>
       <p className="muted">iPhone: Zuerst Teilen-Symbol, «Zum Home-Bildschirm», dann dort weitermachen.</p>
@@ -78,7 +79,7 @@ export function DevicesPage() {
   const seen = (t: number) => new Date(t).toLocaleDateString('de-CH', { day: 'numeric', month: 'numeric' });
   return (
     <Page title="Geräte" back>
-      <p>Nur zugelassene Geräte sehen den Plan. Ist ein Handy verloren, sperre es hier. Was schon darauf gespeichert ist, bleibt dort lesbar.</p>
+      <p>Nur zugelassene Geräte sehen den Plan. Ist ein Handy verloren, sperre es hier. Sobald es Internet hat, zeigt es den Plan nicht mehr.</p>
       <div className="list">{rows.filter((x) => x.status !== 'pending').map((x) => (
         <div className="row" key={x.id}><span className="grow"><b>{x.name}</b><small>{x.mine ? 'Dieses Gerät' : x.status === 'blocked' ? 'Gesperrt' : `Zuletzt aktiv ${seen(x.seen)}`}</small></span>
           {!x.mine && (x.status === 'ok'

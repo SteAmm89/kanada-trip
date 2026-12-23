@@ -22,7 +22,7 @@ Ohne Gerätefreigabe sieht und bearbeitet jede Person mit dem Link alles. Also n
 
 ### Gerätefreigabe (optional)
 
-**Mehr → Geräte → Freigabe einschalten.** Dieses Handy ist dann sofort dabei. Jedes andere zeigt eine Nummer, die jemand auf einem freigegebenen Handy vergleicht und mit «Zulassen» bestätigt, einmal pro Gerät. Verlorene Handys lassen sich dort sperren.
+**Mehr → Geräte → Freigabe einschalten.** Dieses Handy ist dann sofort dabei. Jedes andere zeigt eine Nummer, die jemand auf einem freigegebenen Handy vergleicht und mit «Zulassen» bestätigt, einmal pro Gerät. Verlorene Handys lassen sich dort sperren. Ohne Freigabe zeigt die App nichts an, auch wenn der Plan schon geladen war. Ein Handy, das offline bleibt, erfährt von der Sperre allerdings nichts.
 
 - Auf dem iPhone hat die App auf dem Home-Bildschirm einen eigenen Speicher und zählt als eigenes Gerät: zuerst installieren, dann beitreten.
 - Einrichtung der Datenbank (einmalig): `supabase/geraetefreigabe.sql`. Notausgang, falls alle Geräte verloren sind: `supabase/geraetefreigabe-aus.sql`.

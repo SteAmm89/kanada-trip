@@ -195,9 +195,10 @@ try {
     await more(A, /Geräte/); await shot(A, '22-geraete-aus'); await A.getByRole('button', { name: 'Freigabe einschalten' }).click(); await sees(A, 'Dieses Gerät'); await add(A, 'Nach Einschalten'); assert.ok(has('Nach Einschalten'));
   });
   await step('Bestehendes Handy fragt von selbst an und wird zugelassen', async () => {
-    await wait(B); await sees(B, 'muss jemand zulassen'); await add(B, 'Beat wartet'); assert.ok(!has('Beat wartet')); await shot(B, '23-wartet-dunkel-320');
-    await wait(A, 6000); const q = A.getByRole('region', { name: 'Anfrage von Beat' }); const code = await q.locator('.code').innerText(); assert.ok((await B.getByRole('alert').innerText()).includes(code), 'gleiche Nummer'); await shot(A, '24-anfrage');
-    await q.getByRole('button', { name: 'Zulassen' }).click(); await sees(A, 'Beat ist dabei'); await wait(B, 6000); assert.equal(await B.getByRole('alert').count(), 0); assert.ok(has('Beat wartet'), 'wartende Änderung nachgereicht');
+    await b.ctx.setOffline(true); await add(B, 'Beat wartet'); await b.ctx.setOffline(false); await wait(B); await sees(B, 'Fast geschafft'); assert.ok(!has('Beat wartet')); await shot(B, '23-wartet-dunkel-320');
+    await b.ctx.setOffline(true); await B.reload(); await sees(B, 'Freigabe wird geprüft'); assert.ok(!(await B.content()).includes('Beat wartet'), 'auch offline nichts sichtbar'); assert.equal(await B.getByRole('navigation').count(), 0); await b.ctx.setOffline(false); await wait(B, 6000);
+    await wait(A, 6000); const q = A.getByRole('region', { name: 'Anfrage von Beat' }); const code = await q.locator('.code').innerText(); assert.ok((await B.locator('.code').innerText()) === code, 'gleiche Nummer'); await shot(A, '24-anfrage');
+    await q.getByRole('button', { name: 'Zulassen' }).click(); await sees(A, 'Beat ist dabei'); await wait(B, 6000); await tab(B, 'Plan'); await sees(B, 'Beat wartet'); assert.ok(has('Beat wartet'), 'wartende Änderung nachgereicht');
   });
   await step('Neues Handy: Name, Nummer, Zulassen, direkt drin', async () => {
     const { ctx, page: C } = await phone(); await C.goto(`${base}/#k=${KEY}`); await C.getByLabel('Dein Name').fill('Carla'); await shot(C, '25-beitreten');
@@ -209,8 +210,8 @@ try {
   await step('Fremde ablehnen, verlorenes Handy sperren und wieder zulassen', async () => {
     const { ctx, page: X } = await phone(); await X.goto(`${base}/#k=${KEY}`); await X.getByLabel('Dein Name').fill('Fremd'); await X.getByRole('button', { name: 'Beitritt anfragen' }).click(); await sees(X, 'Fast geschafft');
     await wait(A, 6000); await A.getByRole('region', { name: 'Anfrage von Fremd' }).getByRole('button', { name: 'Ablehnen' }).click(); await wait(X, 6000); await sees(X, 'Kein Zugriff'); await ctx.close();
-    await more(A, /Geräte/); await A.getByRole('button', { name: 'Beat sperren' }).click(); await sees(A, 'Gerät gesperrt'); await shot(A, '27-geraete'); await wait(B); await sees(B, 'ist gesperrt'); await sees(B, 'Offline erfasst');
-    await A.getByRole('button', { name: 'Beat zulassen' }).click(); await sees(A, 'Gerät zugelassen'); await wait(B, 6000); assert.equal(await B.getByRole('alert').count(), 0);
+    await more(A, /Geräte/); await A.getByRole('button', { name: 'Beat sperren' }).click(); await sees(A, 'Gerät gesperrt'); await shot(A, '27-geraete'); await wait(B); await sees(B, 'Kein Zugriff'); assert.equal(await B.getByRole('navigation').count(), 0);
+    await A.getByRole('button', { name: 'Beat zulassen' }).click(); await sees(A, 'Gerät zugelassen'); await wait(B, 6000); await tab(B, 'Plan'); await sees(B, 'Offline erfasst');
   });
   await step('Freigabe: offline lesbar, Notausgang', async () => {
     await b.ctx.setOffline(true); await B.reload(); await tab(B, 'Plan'); await sees(B, 'Beat wartet'); await b.ctx.setOffline(false); await wait(B); assert.equal(await B.getByRole('alert').count(), 0);
